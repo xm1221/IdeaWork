@@ -1,13 +1,15 @@
 modLoader="javafml"
 loaderVersion="[47,)"
 license="MIT"
+issueTrackerURL="https://github.com/xm1221/IdeaWork/issues"
 
 [[mods]]
 modId="ideawork"
 version="${version}"
 displayName="IdeaWork"
+displayURL="https://github.com/xm1221/IdeaWork"
 authors="xm1221"
-description='''A cross-loader library for runtime dimension mounting, staged world creation, and timeline-driven visual effects.'''
+description='''Cross-loader Minecraft 1.20.1 library for runtime dimensions, staged world generation, and timeline-driven genesis VFX.'''
 
 [[dependencies.ideawork]]
     modId="forge"

@@ -3,10 +3,15 @@
   "id": "ideawork",
   "version": "${version}",
   "name": "IdeaWork",
-  "description": "A cross-loader library for runtime dimension mounting, staged world creation, and timeline-driven visual effects.",
+  "description": "Cross-loader Minecraft 1.20.1 library for runtime dimensions, staged world generation, and timeline-driven genesis VFX.",
   "authors": [
     "xm1221"
   ],
+  "contact": {
+    "homepage": "https://github.com/xm1221/IdeaWork",
+    "sources": "https://github.com/xm1221/IdeaWork",
+    "issues": "https://github.com/xm1221/IdeaWork/issues"
+  },
   "license": "MIT",
   "environment": "*",
   "entrypoints": {

@@ -1,62 +1,125 @@
 package cn.xm1221.ideawork.protocol
 
 import cn.xm1221.ideawork.IdeaWork
+import cn.xm1221.ideawork.vfx.client.ClientVfxManager
 import dev.architectury.event.events.common.PlayerEvent
 import dev.architectury.networking.NetworkChannel
 import dev.architectury.networking.NetworkManager
 import dev.architectury.utils.Env
+import dev.architectury.utils.EnvExecutor
 import net.minecraft.resources.ResourceLocation
+import net.minecraft.server.MinecraftServer
+import net.minecraft.server.level.ServerPlayer
 import org.apache.logging.log4j.LogManager
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * M0 protocol foundation: a versioned server-to-client greeting and a client acknowledgement.
- *
- * The handshake is intentionally independent from game features. A failed negotiation disables
- * capabilities for that session; it never kicks a player or crashes a connection by itself.
+ * Protocol channel (`ideawork:protocol`) handling version negotiation, runtime dimension sync,
+ * and compact timeline VFX directives.
  */
 internal object IdeaWorkNetwork {
     private val logger = LogManager.getLogger("${IdeaWork.MOD_ID}/network")
     private val channel: NetworkChannel = NetworkChannel.create(ResourceLocation(IdeaWork.MOD_ID, "protocol"))
     private val sessions = ConcurrentHashMap<UUID, NegotiationResult>()
+    private val initLock = Any()
 
     @Volatile
     private var registered = false
 
-    fun initialize() {
+    @Volatile
+    private var syncIdsProvider: () -> List<ResourceLocation> = { emptyList() }
+
+    @JvmOverloads
+    fun initialize(loadedDimensionIds: () -> List<ResourceLocation> = { emptyList() }) {
+        syncIdsProvider = loadedDimensionIds
         if (registered) {
             return
         }
+        synchronized(initLock) {
+            if (registered) {
+                return
+            }
 
-        channel.register(
-            ServerHello::class.java,
-            { message, buffer -> message.write(buffer) },
-            { buffer -> ServerHello.read(buffer) },
-            { message, contextSupplier -> receiveHello(message, contextSupplier.get()) },
-        )
-        channel.register(
-            ClientAck::class.java,
-            { message, buffer -> message.write(buffer) },
-            { buffer -> ClientAck.read(buffer) },
-            { message, contextSupplier -> receiveAck(message, contextSupplier.get()) },
-        )
-
-        PlayerEvent.PLAYER_JOIN.register { player ->
-            channel.sendToPlayer(
-                player,
-                ServerHello(
-                    protocolVersion = ProtocolNegotiation.CURRENT_PROTOCOL,
-                    modVersion = IdeaWork.version(),
-                    capabilities = ProtocolNegotiation.localInfo(IdeaWork.version()).capabilities,
-                ),
+            channel.register(
+                ServerHello::class.java,
+                { message, buffer -> message.write(buffer) },
+                { buffer -> ServerHello.read(buffer) },
+                { message, contextSupplier -> receiveHello(message, contextSupplier.get()) },
             )
-        }
-        PlayerEvent.PLAYER_QUIT.register { player ->
-            sessions.remove(player.uuid)
-        }
+            channel.register(
+                ClientAck::class.java,
+                { message, buffer -> message.write(buffer) },
+                { buffer -> ClientAck.read(buffer) },
+                { message, contextSupplier -> receiveAck(message, contextSupplier.get()) },
+            )
+            channel.register(
+                DimensionSyncPacket::class.java,
+                { message, buffer -> message.write(buffer) },
+                { buffer -> DimensionSyncPacket.read(buffer) },
+                { message, contextSupplier -> receiveDimensionSync(message, contextSupplier.get()) },
+            )
+            channel.register(
+                VfxEventPacket::class.java,
+                { message, buffer -> message.write(buffer) },
+                { buffer -> VfxEventPacket.read(buffer) },
+                { message, contextSupplier -> receiveVfxEvent(message, contextSupplier.get()) },
+            )
 
-        registered = true
+            PlayerEvent.PLAYER_JOIN.register { player ->
+                channel.sendToPlayer(
+                    player,
+                    ServerHello(
+                        protocolVersion = ProtocolNegotiation.CURRENT_PROTOCOL,
+                        modVersion = IdeaWork.version(),
+                        capabilities = ProtocolNegotiation.localInfo(IdeaWork.version()).capabilities,
+                    ),
+                )
+            }
+            PlayerEvent.PLAYER_QUIT.register { player ->
+                sessions.remove(player.uuid)
+            }
+
+            registered = true
+        }
+    }
+
+    fun broadcastDimensionAdded(server: MinecraftServer, id: ResourceLocation) {
+        if (!registered || id.namespace != IdeaWork.MOD_ID) {
+            return
+        }
+        sendToDimensionSyncPlayers(server, DimensionSyncPacket(added = listOf(id), removed = emptyList()))
+    }
+
+    fun broadcastDimensionRemoved(server: MinecraftServer, id: ResourceLocation) {
+        if (!registered || id.namespace != IdeaWork.MOD_ID) {
+            return
+        }
+        sendToDimensionSyncPlayers(server, DimensionSyncPacket(added = emptyList(), removed = listOf(id)))
+    }
+
+    fun sendVfxPacket(player: ServerPlayer, packet: VfxEventPacket) {
+        if (!registered || !hasNegotiatedCapability(player.uuid, Capability.VFX_SYNC)) {
+            return
+        }
+        channel.sendToPlayer(player, packet)
+    }
+
+    fun sessionCount(): Int = sessions.size
+
+    fun hasNegotiatedCapability(playerId: UUID, capability: Capability): Boolean =
+        sessions[playerId]?.hasCapability(capability) ?: false
+
+    fun clearSessions() {
+        sessions.clear()
+    }
+
+    private fun sendToDimensionSyncPlayers(server: MinecraftServer, packet: DimensionSyncPacket) {
+        for (player in server.playerList.players) {
+            if (hasNegotiatedCapability(player.uuid, Capability.DIMENSION_SYNC)) {
+                channel.sendToPlayer(player, packet)
+            }
+        }
     }
 
     private fun receiveHello(message: ServerHello, context: NetworkManager.PacketContext) {
@@ -99,7 +162,7 @@ internal object IdeaWorkNetwork {
         }
 
         context.queue {
-            val player = context.player
+            val player = context.player as? ServerPlayer ?: return@queue
             val result = ProtocolNegotiation.negotiate(
                 ProtocolNegotiation.localInfo(IdeaWork.version()),
                 ProtocolInfo(message.protocolVersion, message.capabilities),
@@ -114,6 +177,15 @@ internal object IdeaWorkNetwork {
                     result.protocolVersion,
                     ProtocolNegotiation.describeCapabilities(result.sharedCapabilities),
                 )
+                if (result.hasCapability(Capability.DIMENSION_SYNC)) {
+                    val loaded = syncIdsProvider().filter { it.namespace == IdeaWork.MOD_ID }
+                    if (loaded.isNotEmpty()) {
+                        channel.sendToPlayer(
+                            player,
+                            DimensionSyncPacket(added = loaded, removed = emptyList()),
+                        )
+                    }
+                }
             } else {
                 logger.warn(
                     "IdeaWork protocol handshake with {} failed: client protocol {} is incompatible with " +
@@ -122,6 +194,36 @@ internal object IdeaWorkNetwork {
                     message.protocolVersion,
                     ProtocolNegotiation.CURRENT_PROTOCOL,
                 )
+            }
+        }
+    }
+
+    private fun receiveDimensionSync(message: DimensionSyncPacket, context: NetworkManager.PacketContext) {
+        if (context.environment != Env.CLIENT) {
+            logger.warn("Ignoring a dimension sync packet received in the wrong environment")
+            return
+        }
+
+        context.queue {
+            EnvExecutor.runInEnv(Env.CLIENT) {
+                Runnable {
+                    ClientDimensionSyncHandler.applySync(message.added, message.removed)
+                }
+            }
+        }
+    }
+
+    private fun receiveVfxEvent(message: VfxEventPacket, context: NetworkManager.PacketContext) {
+        if (context.environment != Env.CLIENT) {
+            logger.warn("Ignoring a VFX event packet received in the wrong environment")
+            return
+        }
+
+        context.queue {
+            EnvExecutor.runInEnv(Env.CLIENT) {
+                Runnable {
+                    ClientVfxManager.handlePacket(message)
+                }
             }
         }
     }

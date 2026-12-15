@@ -11,9 +11,12 @@ build/
 .run/
 run/
 **/run/
+logs/
+**/logs/
 remappedSrc/
 **/remappedSrc/
 
 # Operating system files
 .DS_Store
 Thumbs.db
+*.log

@@ -7,7 +7,9 @@ package cn.xm1221.ideawork.protocol
  * meanings never change within a protocol version.
  */
 enum class Capability(val bit: Int) {
-    HANDSHAKE(1),
+    HANDSHAKE(1 shl 0),
+    DIMENSION_SYNC(1 shl 1),
+    VFX_SYNC(1 shl 2),
 }
 
 data class ProtocolInfo(

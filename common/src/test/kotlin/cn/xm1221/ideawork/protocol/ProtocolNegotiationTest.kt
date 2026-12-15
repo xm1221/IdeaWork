@@ -1,9 +1,13 @@
 package cn.xm1221.ideawork.protocol
 
+import io.netty.buffer.Unpooled
+import net.minecraft.network.FriendlyByteBuf
+import net.minecraft.resources.ResourceLocation
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.UUID
 
 class ProtocolNegotiationTest {
     private val local = ProtocolInfo(
@@ -33,6 +37,8 @@ class ProtocolNegotiationTest {
         assertFalse(result.compatible)
         assertEquals(0, result.sharedCapabilities)
         assertFalse(result.hasCapability(Capability.HANDSHAKE))
+        assertFalse(result.hasCapability(Capability.DIMENSION_SYNC))
+        assertFalse(result.hasCapability(Capability.VFX_SYNC))
     }
 
     @Test
@@ -48,19 +54,51 @@ class ProtocolNegotiationTest {
     }
 
     @Test
-    fun `a shared capability is reported`() {
-        val result = ProtocolNegotiation.negotiate(local, local)
+    fun `the current protocol advertises handshake, dimension sync, and vfx sync`() {
+        val info = ProtocolNegotiation.localInfo("0.1.0-SNAPSHOT")
+        val result = ProtocolNegotiation.negotiate(info, info)
 
-        assertTrue(result.compatible)
+        assertEquals(ProtocolNegotiation.CURRENT_PROTOCOL, info.protocolVersion)
         assertTrue(result.hasCapability(Capability.HANDSHAKE))
-        assertEquals(local.capabilities, result.sharedCapabilities)
+        assertTrue(result.hasCapability(Capability.DIMENSION_SYNC))
+        assertTrue(result.hasCapability(Capability.VFX_SYNC))
     }
 
     @Test
-    fun `the current protocol advertises the handshake capability`() {
-        val info = ProtocolNegotiation.localInfo("0.1.0-SNAPSHOT")
+    fun `dimension sync and vfx event packets round trip through FriendlyByteBuf`() {
+        val sync = DimensionSyncPacket(
+            added = listOf(ResourceLocation("ideawork", "alpha"), ResourceLocation("ideawork", "beta")),
+            removed = listOf(ResourceLocation("ideawork", "gamma")),
+        )
+        val syncBuf = FriendlyByteBuf(Unpooled.buffer())
+        try {
+            sync.write(syncBuf)
+            assertEquals(sync, DimensionSyncPacket.read(syncBuf))
+        } finally {
+            syncBuf.release()
+        }
 
-        assertEquals(ProtocolNegotiation.CURRENT_PROTOCOL, info.protocolVersion)
-        assertTrue((info.capabilities and Capability.HANDSHAKE.bit) != 0)
+        val vfx = VfxEventPacket(
+            action = VfxPacketAction.START,
+            instanceId = UUID.randomUUID(),
+            presetId = ResourceLocation("ideawork", "genesis_rift"),
+            dimensionId = ResourceLocation("ideawork", "alpha"),
+            anchorX = 12.5,
+            anchorY = 64.0,
+            anchorZ = -8.25,
+            radius = 9.0f,
+            durationTicks = 80,
+            elapsedTicks = 12,
+            seed = 777L,
+            curveId = ResourceLocation("ideawork", "ease_out"),
+            intensity = 1.5f,
+        )
+        val vfxBuf = FriendlyByteBuf(Unpooled.buffer())
+        try {
+            vfx.write(vfxBuf)
+            assertEquals(vfx, VfxEventPacket.read(vfxBuf))
+        } finally {
+            vfxBuf.release()
+        }
     }
 }

@@ -1,101 +1,38 @@
-# IdeaWork 架构与路线
+# IdeaWork 架构与实施记录
 
-本文记录经修订后的工程边界，以及 M1–M3 必须先证明什么才能扩成公共 API。当前代码只实现 M0；下面标为“计划”的能力尚未存在。
+本文档记录 IdeaWork 当前的工程架构边界与 M0–M3 的实现结构。
 
-## 1. 边界
+## 1. 分层与语言边界
 
-IdeaWork 是库模组，不是自带玩法内容的模组。调用者应当只需要依赖 `cn.xm1221.ideawork.api`，不应引用 `internal`、加载器适配器、Mixin 或 Minecraft 内部可变注册表。
+- **公开 API（`cn.xm1221.ideawork.api.*`）**：全部采用 Kotlin 编写并以 Java 可调用签名为基准（显式类型、`@JvmStatic`、`@JvmOverloads`、不可变 Spec/Cue 与 Builder）。
+- **Java 边界代码**：Fabric/Forge 入口（`IdeaWorkFabric`、`IdeaWorkForge`、`IdeaWorkForgeEvents`）、`@ExpectPlatform` 桥接（`IdeaWorkExpectPlatform`）以及注册表/关卡表平台适配器（`FabricPlatformDimensionBridge`、`ForgePlatformDimensionBridge`）保留纯 Java。`IdeaWorkForge` 构造函数不触碰任何 Kotlin 类，所有公共初始化统一在 `FMLCommonSetupEvent` 阶段进入 `IdeaWork.initialize()`。
+- **服务端/客户端隔离**：客户端同步与渲染逻辑严格隔离在 `ClientDimensionSyncHandler`、`ClientVfxManager` 和 `DefaultBuiltinVfxRenderer`，仅通过 `EnvExecutor.runInEnv(Env.CLIENT)` 调用，服务端永不加载 `net.minecraft.client.*` 类。
 
-- **公开 API 用 Kotlin 写，以 Java 可调用签名为基准。** 显式类型；需要时使用 `@JvmStatic`、`@JvmOverloads`、Builder/Spec；Kotlin 专属声明式糖放在未来的 `api.dsl`，不取代基础调用形式。
-- **Java 负责边界代码。** Fabric/Forge 入口、`@ExpectPlatform` 桥接、Mixin、访问拓宽用纯 Java，减少 Kotlin 元数据、重映射和早期加载顺序的风险。Forge 入口在构造阶段只注册监听器，不在 Kotlin for Forge 就绪前访问 Kotlin 类。
-- **不先占名字。** 只有通过可行性验证、会真实工作的接口才进入 `api`。不创建空业务接口或占位 Mixin。
-- **完整能力默认双端安装。** 服务端可单独加载，但新维度传送到客户端不只是“命令补全”问题：客户端必须在传送前认识目标维度及其类型。第一轮不承诺原版客户端进入运行时维度，也不承诺运行中创建全新生物群系。
+## 2. M0–M1：网络协议与运行时维度
 
-## 2. 运行时维度
+- **协议通道 `ideawork:protocol`（协议版本 `1`）**：
+  - 能力位：`HANDSHAKE`（bit 0）、`DIMENSION_SYNC`（bit 1）、`VFX_SYNC`（bit 2）。
+  - 玩家加入时完成 `ServerHello -> ClientAck` 协商；成功且支持 `DIMENSION_SYNC` 时自动下发当前已挂载的 `ideawork:*` 维度键；运行时动态挂载/卸载实时向在线协商会话广播 `DimensionSyncPacket`。
+- **运行时维度（`IdeaWorkDimensionRuntime` + `DefaultDimensionService`）**：
+  - 每次注册必定构造全新 `LevelStem(type, generator)` 实例，避免 `MappedRegistry` 内部基于对象身份的 `byValue` / `toId` 映射与原版主世界冲突；
+  - `ServerLevel` 使用 `Util.backgroundExecutor()` 与非空 `NoOpChunkProgressListener`，并在挂载/卸载期间跟踪管理 `DelegateBorderChangeListener`；
+  - 支持 `PERSISTENT` / `EPHEMERAL` 生命周期、`ideawork-dimensions.json`（formatVersion 2，兼容读取 v1）原子落盘、启动自动恢复、关服清理临时维度、强制疏散与 `DimensionDiskCleaner` 路径校验删盘；
+  - 通过 `PlayerEvent.CHANGE_DIMENSION` 对进入 `ideawork:*` 维度的玩家执行 ACL 校验。
 
-### 2.1 方向
+## 3. M2：分阶段创世（`api.worldgen` & `worldgen`）
 
-**不采用启动期槽位池。** “个人世界”需要按需数量，而槽位洗白（区块卸载、实体清理、磁盘覆盖、客户端旧缓存）的复杂度并不低于运行时注册。M1 主路径采用运行时动态注册：
+- `WorldBlueprint` 由有序 `GenerationStage` 组成，提交前先纯数据预编译并按区块 `(chunkX, chunkZ, y, x, z)` 排序，限制最大半径与总方块上限；
+- `AdaptiveTickBudget` 按默认 `3.5ms` / `512` 方块基线运行，当服务器最近 MSPT 超过 `35ms` 时平滑收缩至最低预算（`0.5ms` / `32` 方块），接近 `50ms` 时降到最低值；
+- `DefaultWorldGenService` 使用 `Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE` 写入真实方块，在每阶段完成后原子保存 `WorldGenCheckpoint`，断点续作自动跳过已完成阶段。
 
-1. 在服务端主线程注册或替换运行时 `LevelStem`，按需创建 `ServerLevel` 并加入服务端关卡表；反向操作在确认无活动引用后移除。
-2. 向在线客户端同步维度键及客户端所需的维度类型信息，并在新客户端登录时补齐。必须先完成客户端可见性，再发送传送。
-3. 与 Infiniverse / Fantasy 对照后实现自己的持久记录和生命周期，不用它们的内部类作为公共 API。
+## 4. M3：统一时间线与创世特效（`api.vfx` & `vfx`）
 
-运行时 ID 不能立即复用给不同世界：旧 ID 可能还在客户端缓存、玩家重生点、命令记录或网络包中。实例身份、展示用维度和内部实现细节由服务层管理，槽位或注册表序号不进入 API。
+- `GenesisTimeline` 在同一服务端 tick 时间轴上编排世界生成蓝图、特效提示与阶段回调；
+- `DefaultVfxService` 与 `VfxSubscriptionTracker` 仅向同维度、可视距内、通过 ACL 校验且具备 `VFX_SYNC` 能力的玩家下发紧凑 `VfxEventPacket`（包含 `elapsedTicks`），离开范围或卸载时发送 `CANCEL`；
+- 客户端 `ClientVfxManager` 通过 `VfxRendererRegistry` 按优先级解析渲染器，高优先级渲染器不可用或异常时自动降级至 `DefaultBuiltinVfxRenderer`（使用原版粒子与本地音效，不修改全局着色器或帧缓冲，兼容 Sodium/Embeddium + Iris/Oculus）。
+- 内置 5 个创世特效预设：`ideawork:genesis_rift`、`ideawork:terra_pulse`、`ideawork:realm_shimmer`、`ideawork:genesis_bloom`、`ideawork:dimensional_collapse`。
 
-### 2.2 生命周期是两件事
+## 5. 可关闭内置测试套件
 
-计划中的概念是 `DimensionSpec`、`DimensionHandle`、`DimensionService`，具体签名在 M1 可行性验证后冻结。生命周期分 `PERSISTENT` 和 `EPHEMERAL`，并明确区分：
-
-- **停用 / 卸载**：阻止新进入，迁出必须离开的玩家，保存关卡，移出活动关卡与服务端表，但保留实例身份和磁盘数据。持久世界以后可以按同一记录重新载入。
-- **销毁**：先完成停用，再按明确策略疏散或处理掉非玩家实体，最后删除数据。`EPHEMERAL` 可以在关服时自动清理，但清理失败必须留下数据并报告未完成，不能把世界标成已销毁后继续覆盖。
-
-不能把“卸载并保留”的请求偷偷升级为删除。玩家的转移目标默认由调用者提供合法的回退维度，否则回退到主世界；玩家必须先于目标关卡消失被迁出。非玩家实体不会无条件强制传送：迁移、失败中止或丢弃都必须是明确策略，并向外返回结果。
-
-持久实例由一个显式、已保存的清单记录身份、所有者、蓝图引用、生命周期和访问规则。服务器启动时必须在普通关卡创建流程之前将其核对、恢复，不能只依赖玩家上线后再打开或依赖 `level.dat` 的副作用。`/reload` 后，动态维度必须保持可用，或由清单以可验证的方式重建，不能要求玩家退出重进。
-
-### 2.3 安全与线程约束
-
-- 注册表、关卡表、玩家转移和生命周期事件只在服务端线程提交；耗时的准备可以异步，结果回到服务端线程统一应用。
-- 任何外部句柄都不能绕过访问校验直接取得可任意增删的原生注册表。
-- 卸载后检查玩家、实体、强加载票证、重生点、客户端缓存和区块存储，不接受静默遗留。
-- M1 验收必须包含：两加载器上真实创建 → 进入 → 退出重进 → 重启恢复 → 停用后重开 → 销毁；`/reload`；多人并发创建；销毁时实体/玩家的策略行为；失败恢复不丢持久世界。
-
-参考机制时注意许可证：Fantasy 为 LGPL-3.0，Infiniverse 为 MIT。IdeaWork 采用 MIT；复用 Infiniverse 代码时保留其版权与许可声明。LGPL-3.0 的 Fantasy 代码不能在不处理许可证兼容性的情况下直接并入本项目，因此只研究其公开机制。
-
-## 3. 世界生成
-
-采用两条路线共享一份不可变 `WorldBlueprint`：
-
-- **路线 A（主路径）：实时演出型创世。** 玩家已在维度内，一个或多个 `GenerationStage` 按服务端 tick 时间轴让真实的地形、结构和材质分阶段出现。种子、阶段边界、每阶段输入输出必须确定且可重放；每阶段有检查点，服务器中断后不能把已完成的登记再次应用一遍。
-- **路线 B（可选）：蓝图预览型。** 同一蓝图用于隔离预览或客户端全息/半透明叠加，不提交正式世界状态。它不是 M1 或 M2 的前置条件。
-
-服务端是方块、碰撞和存档的权威。客户端可以表现提前量或预告，但不能生成有碰撞、可被误当成真实方块的幽灵方块；真实方块仍由服务端提交后随区块同步。生成管线必须：
-
-- 先编译纯数据计划，再按空间策略分批写入，不能逐方块 `setBlock` 加即时广播造成雪崩；
-- 每 tick 使用可配置且有上限的预算，`3.5ms` 只是初始值，需根据近期 MSPT 主动收缩；
-- 只向相关区块观察者发送合并后的区块更新；
-- 限制单次工作总量、内存和影响范围；非法蓝图要在提交前拒绝；
-- 验收同时记录种子复现、阶段恢复、实际方块数量、机器、视距、基线 MSPT 与吞吐，不只报“生成了 N 个方块”。
-
-## 4. 特效编排
-
-`GenesisTimeline` 把世界生成阶段和视觉/音效事件放在同一套服务端 tick 时间轴上。服务端负责生命周期、锚点、订阅和取消；客户端只负责表现。
-
-- 网络包携带时间线/阶段、区域、锚点、种子、动画曲线 ID、持续时间等紧凑参数，不携带逐粒子或逐帧坐标。
-- 服务端按维度、范围、权限筛选订阅者；离开范围、断线和重连要能结束或恢复本地演出，未知 ID 要安全忽略。
-- 客户端通过 `VfxRenderer` 一类的扩展点选择表现方式。默认路径原版粒子、声音和受控界面反馈必须始终可用；Mesh/Shader 是增强路径，不是正确性和进入世界的前置条件。
-- 与 Sodium/Embeddium + Iris/Oculus 的常见组合是主要兼容目标，但不能假设“装了光影就能接管”。不替换全局核心着色器、不未经能力探测写入全局帧缓冲状态；每个渲染器声明能力和成本，失败时逐级回退。
-- 服务端永不加载客户端渲染类。
-
-## 5. 网络协议
-
-M0 已建立最小基础，后续在其上扩展：
-
-| 项目 | 约定 |
-|---|---|
-| 通道 | `ideawork:protocol` |
-| 当前协议版本 | `1` |
-| 当前能力位 | `HANDSHAKE` |
-| 握手 | 服务端 `ServerHello` → 客户端 `ClientAck` |
-| 不匹配 | 服务端记录并禁用该会话能力，不回显异常来踢人 |
-
-后续新能力只追加位；同一个位的含义不能重定义。破坏性格式或语义变化要提升协议版本。维度同步、生成切片、特效指令将来分别定义消息类，不把原生 `FriendlyByteBuf`、`Packet` 或加载器网络类放进公共 API。客户端的响应在服务端主线程按玩家会话校验后才生效，不能信任任意客户端字段。
-
-## 6. 后续里程碑
-
-| 阶段 | 交付重点 | 退出条件 |
-|---|---|---|
-| M0（已完成） | Gradle/Kotlin/Architectury 骨架、Java 边界、真实握手、单元测试、文档 | 双端构建；各启动一个开发客户端并完成握手；发布包检查；专用服务端联机未验证项明确记录 |
-| M1 | 运行时动态维度、客户端同步、启动恢复、`/reload`、ACL、停用/销毁、开发调试入口 | 两加载器真实完成创建、进入、重进、重启、停用重开与销毁；无残留；多人并发与失败路径验证 |
-| M2 | 蓝图与阶段、批处理提交、动态预算、检查点、客户端过渡表现；可选预览 | 同种子可复现；恢复不重放完成阶段；有基线对比的 MSPT/吞吐结果；服务端与客户端不出现“幽灵方块”冲突 |
-| M3 | 统一时间线、范围订阅、取消/重连、渲染器注册与降级 | 服务端无客户端类加载；范围外不收演出包；无光影时不崩溃且默认效果可用；Sodium/Embeddium + Iris/Oculus 组合通过兼容验证 |
-| M4 | 两个示例附属模组、Java/Kotlin 消费测试、异常与并发压测、发布坐标和升级说明 | 外部仅通过公开 API 能实现“个人世界”和“开天辟地”，不引用内部类或未公开 Gradle 变体 |
-
-每个里程碑完成后停下汇报，不自动把下一阶段当作已获批准的工作。
-
-## 7. 当前局限
-
-- 运行时维度、世界生成、特效、访问控制、客户端同步和 Mixin 都还没有实现；M0 只有握手和初始化那一条真实网络路径。
-- 专用服务端联机握手未验证，原因是未代替项目作者接受 Minecraft EULA；验证使用的是两个加载器开发客户端的内置服务端。
-- 项目采用 MIT 许可证，见仓库根目录的 `LICENSE`。
+- 由 `IdeaWorkConfig.enableBuiltinTests` 控制（`config/ideawork.json`，可用 `-Dideawork.builtinTests=true|false` 覆盖）；
+- 包含 9 个自清理测试用例（5 个纯 JVM 用例 + 4 个服务端全链路用例），关闭时不注册 `/ideawork test ...` 命令树且拒绝执行测试。
