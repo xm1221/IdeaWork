@@ -1,0 +1,38 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+
+[[mods]]
+modId="ideawork"
+version="${version}"
+displayName="IdeaWork"
+authors="xm1221"
+description='''A cross-loader library for runtime dimension mounting, staged world creation, and timeline-driven visual effects.'''
+
+[[dependencies.ideawork]]
+    modId="forge"
+    mandatory=true
+    versionRange="[47,)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.ideawork]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="[${minecraft_version},1.20.2)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.ideawork]]
+    modId="architectury"
+    mandatory=true
+    versionRange="[${architectury_version},)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.ideawork]]
+    modId="kotlinforforge"
+    mandatory=true
+    versionRange="[${kotlin_for_forge_version},)"
+    ordering="AFTER"
+    side="BOTH"

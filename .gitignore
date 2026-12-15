@@ -1,0 +1,19 @@
+# Gradle
+.gradle/
+build/
+**/build/
+
+# IntelliJ IDEA
+.idea/
+*.iml
+
+# Loom development runs and generated caches
+.run/
+run/
+**/run/
+remappedSrc/
+**/remappedSrc/
+
+# Operating system files
+.DS_Store
+Thumbs.db
