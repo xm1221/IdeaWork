@@ -59,6 +59,7 @@ internal object ClientVfxManager {
                     seed = packet.seed,
                     curveId = packet.curveId,
                     intensity = packet.intensity,
+                    colorRgb = packet.colorRgb,
                 )
             }
             VfxPacketAction.CANCEL -> {
@@ -100,6 +101,7 @@ internal object ClientVfxManager {
                     curveId = entry.curveId,
                     intensity = entry.intensity,
                     tier = tier,
+                    colorRgb = entry.colorRgb,
                 )
                 for (renderer in renderers) {
                     try {
@@ -137,5 +139,6 @@ internal object ClientVfxManager {
         val seed: Long,
         val curveId: ResourceLocation,
         val intensity: Float,
+        val colorRgb: Int,
     )
 }

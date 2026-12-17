@@ -53,6 +53,7 @@ internal class VfxSubscriptionTracker {
             seed = cue.seed,
             curveId = cue.curveId,
             intensity = cue.intensity,
+            colorRgb = cue.colorRgb,
         )
     }
 

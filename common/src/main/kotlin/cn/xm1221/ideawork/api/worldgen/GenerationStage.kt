@@ -1,5 +1,6 @@
 package cn.xm1221.ideawork.api.worldgen
 
+import cn.xm1221.ideawork.api.vfx.VfxCue
 import net.minecraft.core.BlockPos
 import net.minecraft.resources.ResourceLocation
 import java.util.Random
@@ -36,6 +37,8 @@ interface GenerationStage {
         get() = null
     val vfxDurationTicks: Int
         get() = 40
+    val vfxColorRgb: Int
+        get() = VfxCue.DEFAULT_COLOR_RGB
 
     fun compile(context: StageCompileContext): List<BlockPlacement>
 }

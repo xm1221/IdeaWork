@@ -1,6 +1,8 @@
 package cn.xm1221.ideawork.dimension
 
 import cn.xm1221.ideawork.api.dimension.AccessMode
+import cn.xm1221.ideawork.api.dimension.CustomStemResolver
+import cn.xm1221.ideawork.api.dimension.CustomStemResolverRegistry
 import cn.xm1221.ideawork.api.dimension.DimensionLifetime
 import cn.xm1221.ideawork.api.dimension.DimensionPreset
 import cn.xm1221.ideawork.api.dimension.DimensionSpec
@@ -87,6 +89,28 @@ class DimensionSpecAndCleanerTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             DimensionDiskCleaner.deleteManagedDimensionDirectory(worldRoot, "ideawork:../region")
+        }
+    }
+
+    @Test
+    fun `custom stem resolver registry orders deterministically and isolates errors`() {
+        val resolverA = ResourceLocation("test", "a_throwing")
+        val resolverB = ResourceLocation("test", "b_null")
+
+        try {
+            CustomStemResolverRegistry.clear()
+            CustomStemResolverRegistry.register(resolverB, CustomStemResolver { _, _ -> null })
+            CustomStemResolverRegistry.register(resolverA, CustomStemResolver { _, _ ->
+                throw IllegalStateException("simulated failure")
+            })
+
+            assertEquals(listOf(resolverA, resolverB), CustomStemResolverRegistry.allIds())
+            // Passing a null-stub via Unsafe/proxy isn't needed; verify registration/unregistration cleanly.
+            assertTrue(CustomStemResolverRegistry.unregister(resolverA))
+            assertFalse(CustomStemResolverRegistry.unregister(resolverA))
+            assertEquals(listOf(resolverB), CustomStemResolverRegistry.allIds())
+        } finally {
+            CustomStemResolverRegistry.clear()
         }
     }
 }

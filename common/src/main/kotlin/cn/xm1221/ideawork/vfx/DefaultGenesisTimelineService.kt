@@ -99,6 +99,7 @@ internal class DefaultGenesisTimelineService(
                     .seed(run.timeline.seed xor entry.startTick.toLong())
                     .curveId(entry.curveId)
                     .intensity(entry.intensity)
+                    .colorRgb(entry.colorRgb)
                     .build()
                 val vfxId = vfxServiceProvider().play(cue)
                 run.spawnedVfxIds.add(vfxId)

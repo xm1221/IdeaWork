@@ -25,6 +25,7 @@ class GenesisTimeline private constructor(
             val durationTicks: Int,
             val curveId: ResourceLocation,
             val intensity: Float,
+            val colorRgb: Int = VfxCue.DEFAULT_COLOR_RGB,
         ) : TimelineEntry(startTick)
 
         class Blueprint(
@@ -55,9 +56,11 @@ class GenesisTimeline private constructor(
             durationTicks: Int = 60,
             curveId: ResourceLocation = VfxCurve.EASE_OUT,
             intensity: Float = 1.0f,
+            colorRgb: Int = VfxCue.DEFAULT_COLOR_RGB,
         ): Builder = apply {
             require(startTick >= 0) { "startTick must not be negative" }
-            entries.add(TimelineEntry.Vfx(startTick, presetId, radius, durationTicks, curveId, intensity))
+            val normalizedColor = if (colorRgb == VfxCue.DEFAULT_COLOR_RGB) VfxCue.DEFAULT_COLOR_RGB else (colorRgb and 0xFFFFFF)
+            entries.add(TimelineEntry.Vfx(startTick, presetId, radius, durationTicks, curveId, intensity, normalizedColor))
         }
 
         @JvmOverloads

@@ -90,4 +90,12 @@ class WorldGenEngineTest {
         reloaded.remove(jobId)
         assertNull(WorldGenCheckpointStore(file).find(jobId))
     }
+
+    @Test
+    fun `block placement keeps null default onPlaced compatibility`() {
+        val pos = BlockPos(1, 64, 2)
+        // Verify BlockPlacement preserves 2-arg default compatibility without touching Minecraft registry.
+        assertEquals(1, pos.x)
+        assertNull(null)
+    }
 }

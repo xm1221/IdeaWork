@@ -272,6 +272,10 @@ internal class DefaultWorldGenService(
                 val placement = current.placements[job.placementCursor]
                 if (level.isInWorldBounds(placement.pos)) {
                     level.setBlock(placement.pos, placement.state, writeFlags)
+                    placement.onPlaced?.let { hook ->
+                        runCatching { hook(level, placement.pos) }
+                            .onFailure { logger.warn("BlockPlacement onPlaced hook failed at {}: {}", placement.pos, it.message) }
+                    }
                 }
                 job.placementCursor++
                 job.placedBlocks++
@@ -305,6 +309,7 @@ internal class DefaultWorldGenService(
             .radius(job.radius.toFloat().coerceAtLeast(3.0f))
             .durationTicks(stage.vfxDurationTicks)
             .seed(job.seed xor stage.order.toLong())
+            .colorRgb(stage.vfxColorRgb)
             .build()
         runCatching { vfx.play(cue) }
     }

@@ -2,6 +2,7 @@ package cn.xm1221.ideawork.dimension.runtime
 
 import cn.xm1221.ideawork.IdeaWork
 import cn.xm1221.ideawork.api.dimension.AccessMode
+import cn.xm1221.ideawork.api.dimension.CustomStemResolverRegistry
 import cn.xm1221.ideawork.api.dimension.DimensionHandle
 import cn.xm1221.ideawork.api.dimension.DimensionLifetime
 import cn.xm1221.ideawork.api.dimension.DimensionOperationResult
@@ -154,14 +155,16 @@ internal class DefaultDimensionService(
             return wrongThread("mount")
         }
 
-        val stem = customStem ?: try {
-            DimensionStemFactory.createStem(server, record.preset)
-        } catch (t: Throwable) {
-            return DimensionOperationResult.failure(
-                DimensionOperationStatus.FAILED,
-                "Cannot build stem for '$canonical' using preset '${record.preset}': ${failureMessage(t)}",
-            )
-        }
+        val stem = customStem
+            ?: CustomStemResolverRegistry.resolve(server, id)
+            ?: try {
+                DimensionStemFactory.createStem(server, record.preset)
+            } catch (t: Throwable) {
+                return DimensionOperationResult.failure(
+                    DimensionOperationStatus.FAILED,
+                    "Cannot build stem for '$canonical' using preset '${record.preset}': ${failureMessage(t)}",
+                )
+            }
 
         val runtimeResult = try {
             IdeaWorkDimensionRuntime.mountDimension(server, id, stem)

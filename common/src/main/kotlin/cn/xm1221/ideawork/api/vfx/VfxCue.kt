@@ -16,7 +16,11 @@ class VfxCue private constructor(
     val curveId: ResourceLocation,
     val intensity: Float,
     val maxViewDistance: Double,
+    val colorRgb: Int,
 ) {
+    val hasCustomColor: Boolean
+        get() = colorRgb >= 0
+
     init {
         require(radius in 0.5f..256.0f) { "radius must be in 0.5..256.0, got $radius" }
         require(durationTicks in 1..12000) { "durationTicks must be in 1..12000, got $durationTicks" }
@@ -35,6 +39,7 @@ class VfxCue private constructor(
         private var curveId: ResourceLocation = VfxCurve.EASE_OUT
         private var intensity: Float = 1.0f
         private var maxViewDistance: Double = 96.0
+        private var colorRgb: Int = DEFAULT_COLOR_RGB
 
         fun radius(radius: Float): Builder = apply { this.radius = radius }
 
@@ -50,6 +55,10 @@ class VfxCue private constructor(
             this.maxViewDistance = maxViewDistance
         }
 
+        fun colorRgb(colorRgb: Int): Builder = apply {
+            this.colorRgb = if (colorRgb == DEFAULT_COLOR_RGB) DEFAULT_COLOR_RGB else (colorRgb and 0xFFFFFF)
+        }
+
         fun build(): VfxCue = VfxCue(
             presetId = presetId,
             dimensionId = dimensionId,
@@ -60,10 +69,13 @@ class VfxCue private constructor(
             curveId = curveId,
             intensity = intensity,
             maxViewDistance = maxViewDistance,
+            colorRgb = colorRgb,
         )
     }
 
     companion object {
+        const val DEFAULT_COLOR_RGB: Int = -1
+
         @JvmStatic
         fun builder(
             presetId: ResourceLocation,

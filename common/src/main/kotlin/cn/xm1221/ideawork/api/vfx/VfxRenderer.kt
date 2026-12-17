@@ -24,7 +24,11 @@ data class VfxClientContext(
     val curveId: ResourceLocation,
     val intensity: Float,
     val tier: VfxRenderTier,
+    val colorRgb: Int = VfxCue.DEFAULT_COLOR_RGB,
 ) {
+    val hasCustomColor: Boolean
+        get() = colorRgb >= 0
+
     val progress: Float
         get() = (elapsedTicks.toFloat() / durationTicks.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
 

@@ -111,6 +111,7 @@ internal data class VfxEventPacket(
     val seed: Long,
     val curveId: ResourceLocation,
     val intensity: Float,
+    val colorRgb: Int = -1,
 ) {
     init {
         require(radius in 0.5f..256.0f) { "VFX radius out of bounds: $radius" }
@@ -133,6 +134,7 @@ internal data class VfxEventPacket(
         buffer.writeLong(seed)
         buffer.writeResourceLocation(curveId)
         buffer.writeFloat(intensity)
+        buffer.writeInt(colorRgb)
     }
 
     companion object {
@@ -150,6 +152,7 @@ internal data class VfxEventPacket(
             val seed = buffer.readLong()
             val curveId = buffer.readResourceLocation()
             val intensity = buffer.readFloat()
+            val colorRgb = if (buffer.isReadable(4)) buffer.readInt() else -1
             return VfxEventPacket(
                 action = action,
                 instanceId = instanceId,
@@ -164,6 +167,7 @@ internal data class VfxEventPacket(
                 seed = seed,
                 curveId = curveId,
                 intensity = intensity,
+                colorRgb = colorRgb,
             )
         }
     }

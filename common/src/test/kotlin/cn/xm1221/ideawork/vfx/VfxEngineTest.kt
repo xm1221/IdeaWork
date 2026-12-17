@@ -6,7 +6,10 @@ import cn.xm1221.ideawork.api.vfx.VfxCue
 import cn.xm1221.ideawork.api.vfx.VfxCurve
 import cn.xm1221.ideawork.api.vfx.VfxRenderer
 import cn.xm1221.ideawork.api.vfx.VfxRendererRegistry
+import cn.xm1221.ideawork.protocol.VfxEventPacket
 import cn.xm1221.ideawork.protocol.VfxPacketAction
+import io.netty.buffer.Unpooled
+import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.world.phys.Vec3
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -135,5 +138,40 @@ class VfxEngineTest {
             VfxRendererRegistry.unregister(highId)
             VfxRendererRegistry.unregister(offId)
         }
+    }
+
+    @Test
+    fun `vfx cue and event packet preserve optional custom colorRgb`() {
+        val dim = ResourceLocation("ideawork", "color_test")
+        val defaultCue = VfxCue.builder(BuiltinVfxPresets.GENESIS_RIFT, dim, Vec3.ZERO).build()
+        assertEquals(VfxCue.DEFAULT_COLOR_RGB, defaultCue.colorRgb)
+        assertFalse(defaultCue.hasCustomColor)
+
+        val coloredCue = VfxCue.builder(BuiltinVfxPresets.GENESIS_BLOOM, dim, Vec3(1.0, 64.0, 2.0))
+            .colorRgb(0xAB123456.toInt())
+            .build()
+        assertEquals(0x123456, coloredCue.colorRgb)
+        assertTrue(coloredCue.hasCustomColor)
+
+        val tracker = VfxSubscriptionTracker()
+        tracker.start(coloredCue)
+        val p1 = UUID.randomUUID()
+        val directives = tracker.step(
+            listOf(SubscriberCandidate(p1, dim, 1.0, 64.0, 2.0, canView = true, supportsVfxSync = true)),
+        )
+        assertEquals(1, directives.size)
+        val packet = directives[0].packet
+        assertEquals(0x123456, packet.colorRgb)
+
+        val buf = FriendlyByteBuf(Unpooled.buffer())
+        packet.write(buf)
+        val decoded = VfxEventPacket.read(buf)
+        assertEquals(0x123456, decoded.colorRgb)
+
+        val legacyBuf = FriendlyByteBuf(Unpooled.buffer())
+        val legacyPacket = packet.copy(colorRgb = -1)
+        legacyPacket.write(legacyBuf)
+        val decodedLegacy = VfxEventPacket.read(legacyBuf)
+        assertEquals(-1, decodedLegacy.colorRgb)
     }
 }
