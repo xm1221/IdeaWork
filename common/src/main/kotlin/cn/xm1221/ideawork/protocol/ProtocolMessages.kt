@@ -1,5 +1,6 @@
 package cn.xm1221.ideawork.protocol
 
+import cn.xm1221.ideawork.api.biome.DynamicBiomeSpec
 import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.resources.ResourceLocation
 import java.util.UUID
@@ -169,6 +170,50 @@ internal data class VfxEventPacket(
                 intensity = intensity,
                 colorRgb = colorRgb,
             )
+        }
+    }
+}
+
+internal data class BiomeSyncEntry(
+    val id: ResourceLocation,
+    val rawId: Int,
+    val spec: DynamicBiomeSpec,
+) {
+    fun write(buffer: FriendlyByteBuf) {
+        buffer.writeResourceLocation(id)
+        buffer.writeVarInt(rawId)
+        spec.writeToBuf(buffer)
+    }
+
+    companion object {
+        fun read(buffer: FriendlyByteBuf): BiomeSyncEntry = BiomeSyncEntry(
+            id = buffer.readResourceLocation(),
+            rawId = buffer.readVarInt(),
+            spec = DynamicBiomeSpec.readFromBuf(buffer),
+        )
+    }
+}
+
+internal data class BiomeSyncPacket(
+    val entries: List<BiomeSyncEntry>,
+) {
+    fun write(buffer: FriendlyByteBuf) {
+        require(entries.size <= MAX_SYNC_ENTRIES) { "Too many biomes in sync packet: ${entries.size}" }
+        buffer.writeVarInt(entries.size)
+        for (entry in entries) {
+            entry.write(buffer)
+        }
+    }
+
+    companion object {
+        fun read(buffer: FriendlyByteBuf): BiomeSyncPacket {
+            val count = buffer.readVarInt()
+            require(count in 0..MAX_SYNC_ENTRIES) { "Invalid biome sync count: $count" }
+            val entries = ArrayList<BiomeSyncEntry>(count)
+            repeat(count) {
+                entries.add(BiomeSyncEntry.read(buffer))
+            }
+            return BiomeSyncPacket(entries)
         }
     }
 }

@@ -25,10 +25,14 @@ data class IdeaWorkConfig @JvmOverloads constructor(
     val autoRestorePersistentDimensions: Boolean = true,
     val cleanupEphemeralDimensionsOnShutdown: Boolean = true,
     val enforceAclOnDimensionChange: Boolean = true,
+    val maxDynamicBiomes: Int = DEFAULT_MAX_DYNAMIC_BIOMES,
 ) {
     companion object {
         const val FILE_NAME: String = "ideawork.json"
         const val PROP_BUILTIN_TESTS: String = "ideawork.builtinTests"
+        const val DEFAULT_MAX_DYNAMIC_BIOMES: Int = 256
+        const val MIN_DYNAMIC_BIOMES: Int = 1
+        const val MAX_DYNAMIC_BIOMES: Int = 4096
 
         private val logger = LogManager.getLogger("ideawork/config")
         private val gson = GsonBuilder()
@@ -127,7 +131,23 @@ data class IdeaWorkConfig @JvmOverloads constructor(
                     obj.get("enforceAclOnDimensionChange"),
                     defaults.enforceAclOnDimensionChange,
                 ),
+                maxDynamicBiomes = intOrDefault(
+                    obj.get("maxDynamicBiomes"),
+                    defaults.maxDynamicBiomes,
+                ).coerceIn(MIN_DYNAMIC_BIOMES, MAX_DYNAMIC_BIOMES),
             )
+
+        private fun intOrDefault(element: JsonElement?, fallback: Int): Int {
+            if (element == null || !element.isJsonPrimitive) {
+                return fallback
+            }
+            val primitive = element.asJsonPrimitive
+            return if (primitive.isNumber) {
+                runCatching { primitive.asInt }.getOrDefault(fallback)
+            } else {
+                fallback
+            }
+        }
 
         private fun booleanOrDefault(element: JsonElement?, fallback: Boolean): Boolean {
             if (element == null || !element.isJsonPrimitive) {
@@ -143,6 +163,7 @@ data class IdeaWorkConfig @JvmOverloads constructor(
                 addProperty("autoRestorePersistentDimensions", config.autoRestorePersistentDimensions)
                 addProperty("cleanupEphemeralDimensionsOnShutdown", config.cleanupEphemeralDimensionsOnShutdown)
                 addProperty("enforceAclOnDimensionChange", config.enforceAclOnDimensionChange)
+                addProperty("maxDynamicBiomes", config.maxDynamicBiomes)
             }
             val json = gson.toJson(root) + "\n"
             val parent = configFile.parent ?: return

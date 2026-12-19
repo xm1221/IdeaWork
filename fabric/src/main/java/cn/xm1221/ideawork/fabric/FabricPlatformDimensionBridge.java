@@ -1,20 +1,26 @@
 package cn.xm1221.ideawork.fabric;
 
+import cn.xm1221.ideawork.biome.runtime.PlatformBiomeBridge;
 import cn.xm1221.ideawork.dimension.runtime.DimensionRegistryEditor;
 import cn.xm1221.ideawork.dimension.runtime.PlatformDimensionBridge;
 import com.mojang.serialization.Lifecycle;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
+import net.minecraft.core.Holder;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.Registry;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.dimension.LevelStem;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.util.Collection;
 import java.util.Map;
 
 /**
@@ -22,7 +28,7 @@ import java.util.Map;
  * MinecraftServer.levels is private, so this class reaches the frozen flag by its type and the
  * live level map by its ResourceKey&lt;Level&gt; -&gt; ServerLevel content, caching both fields.
  */
-public final class FabricPlatformDimensionBridge implements PlatformDimensionBridge {
+public final class FabricPlatformDimensionBridge implements PlatformDimensionBridge, PlatformBiomeBridge {
     public static final FabricPlatformDimensionBridge INSTANCE = new FabricPlatformDimensionBridge();
 
     private static volatile Field cachedFrozenField;
@@ -95,6 +101,73 @@ public final class FabricPlatformDimensionBridge implements PlatformDimensionBri
     @Override
     public void notifyLevelUnloaded(MinecraftServer server, ServerLevel level) {
         ServerWorldEvents.UNLOAD.invoker().onWorldUnload(server, level);
+    }
+
+    @Override
+    public int registerServerBiome(
+        MinecraftServer server,
+        ResourceKey<Biome> key,
+        Biome biome,
+        Collection<ResourceLocation> tags
+    ) {
+        MappedRegistry<Biome> registry = biomes(server.registryAccess());
+        Holder<Biome> holder;
+        int rawId;
+        if (registry.containsKey(key)) {
+            Biome existing = registry.get(key);
+            rawId = existing != null ? registry.getId(existing) : -1;
+            holder = registry.getHolder(key).orElseThrow();
+        } else {
+            boolean wasFrozen = setFrozen(registry, false);
+            try {
+                holder = registry.register(key, biome, Lifecycle.experimental());
+                rawId = registry.getId(biome);
+                DimensionRegistryEditor.clearHolderCache(registry);
+            } finally {
+                if (wasFrozen) {
+                    registry.freeze();
+                }
+            }
+        }
+        DimensionRegistryEditor.bindBiomeTags(registry, holder, tags);
+        return rawId;
+    }
+
+    @Override
+    public boolean registerClientBiome(
+        RegistryAccess registryAccess,
+        int rawId,
+        ResourceKey<Biome> key,
+        Biome biome,
+        Collection<ResourceLocation> tags
+    ) {
+        MappedRegistry<Biome> registry = biomes(registryAccess);
+        if (registry.containsKey(key)) {
+            registry.getHolder(key).ifPresent(holder -> DimensionRegistryEditor.bindBiomeTags(registry, holder, tags));
+            return false;
+        }
+        Holder<Biome> holder;
+        boolean wasFrozen = setFrozen(registry, false);
+        try {
+            holder = registry.registerMapping(rawId, key, biome, Lifecycle.experimental());
+            DimensionRegistryEditor.clearHolderCache(registry);
+        } finally {
+            if (wasFrozen) {
+                registry.freeze();
+            }
+        }
+        DimensionRegistryEditor.bindBiomeTags(registry, holder, tags);
+        return true;
+    }
+
+    private static MappedRegistry<Biome> biomes(RegistryAccess registryAccess) {
+        Registry<Biome> registry = registryAccess.registryOrThrow(Registries.BIOME);
+        if (!(registry instanceof MappedRegistry)) {
+            throw new IllegalStateException("BIOME registry is not a MappedRegistry: " + registry.getClass().getName());
+        }
+        @SuppressWarnings("unchecked")
+        MappedRegistry<Biome> mapped = (MappedRegistry<Biome>) registry;
+        return mapped;
     }
 
     private static MappedRegistry<LevelStem> levelStems(MinecraftServer server) {

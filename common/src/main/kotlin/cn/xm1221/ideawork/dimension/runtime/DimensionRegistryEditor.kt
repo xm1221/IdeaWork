@@ -2,9 +2,14 @@ package cn.xm1221.ideawork.dimension.runtime
 
 import it.unimi.dsi.fastutil.objects.Object2IntMap
 import it.unimi.dsi.fastutil.objects.ObjectList
+import net.minecraft.core.Holder
 import net.minecraft.core.MappedRegistry
 import net.minecraft.core.Registry
+import net.minecraft.core.registries.Registries
 import net.minecraft.resources.ResourceKey
+import net.minecraft.resources.ResourceLocation
+import net.minecraft.tags.TagKey
+import net.minecraft.world.level.biome.Biome
 import net.minecraft.world.level.dimension.LevelStem
 import java.lang.reflect.Modifier
 
@@ -103,5 +108,36 @@ object DimensionRegistryEditor {
             }
         }
         return cleared
+    }
+
+    /**
+     * Appends [holder] to each biome tag in [tagIds] without dropping any existing tags in [registry].
+     */
+    @JvmStatic
+    fun bindBiomeTags(
+        registry: MappedRegistry<Biome>,
+        holder: Holder<Biome>,
+        tagIds: Collection<@JvmSuppressWildcards ResourceLocation>,
+    ): Boolean {
+        if (tagIds.isEmpty()) {
+            return false
+        }
+        val tagMap = LinkedHashMap<TagKey<Biome>, MutableList<Holder<Biome>>>()
+        registry.tags.forEach { pair ->
+            tagMap[pair.first] = pair.second.stream().collect(java.util.stream.Collectors.toCollection(::ArrayList))
+        }
+        var changed = false
+        for (tagId in tagIds) {
+            val tagKey = TagKey.create(Registries.BIOME, tagId)
+            val members = tagMap.computeIfAbsent(tagKey) { ArrayList() }
+            if (holder !in members) {
+                members.add(holder)
+                changed = true
+            }
+        }
+        if (changed) {
+            registry.bindTags(tagMap)
+        }
+        return changed
     }
 }

@@ -60,4 +60,34 @@ class IdeaWorkConfigTest {
         val loaded = IdeaWorkConfig.loadOrCreate(file, defaultEnableBuiltinTests = false, systemPropertyOverride = null)
         assertEquals(IdeaWorkConfig(enableBuiltinTests = false), loaded)
     }
+
+    @Test
+    fun `maxDynamicBiomes decodes, clamps, and defaults properly`(@TempDir tempDir: Path) {
+        val file = tempDir.resolve("quota.json")
+        Files.writeString(
+            file,
+            """
+            {
+              "enableBuiltinTests": false,
+              "maxDynamicBiomes": 99999
+            }
+            """.trimIndent(),
+            StandardCharsets.UTF_8,
+        )
+        val clampedHigh = IdeaWorkConfig.loadOrCreate(file, defaultEnableBuiltinTests = false, systemPropertyOverride = null)
+        assertEquals(IdeaWorkConfig.MAX_DYNAMIC_BIOMES, clampedHigh.maxDynamicBiomes)
+
+        Files.writeString(
+            file,
+            """
+            {
+              "enableBuiltinTests": false,
+              "maxDynamicBiomes": -5
+            }
+            """.trimIndent(),
+            StandardCharsets.UTF_8,
+        )
+        val clampedLow = IdeaWorkConfig.loadOrCreate(file, defaultEnableBuiltinTests = false, systemPropertyOverride = null)
+        assertEquals(IdeaWorkConfig.MIN_DYNAMIC_BIOMES, clampedLow.maxDynamicBiomes)
+    }
 }

@@ -1,15 +1,18 @@
 package cn.xm1221.ideawork.protocol
 
 import cn.xm1221.ideawork.IdeaWork
+import cn.xm1221.ideawork.api.biome.BiomeRecord
 import cn.xm1221.ideawork.vfx.client.ClientVfxManager
 import dev.architectury.event.events.common.PlayerEvent
 import dev.architectury.networking.NetworkChannel
 import dev.architectury.networking.NetworkManager
 import dev.architectury.utils.Env
 import dev.architectury.utils.EnvExecutor
+import net.minecraft.network.protocol.game.ClientboundUpdateTagsPacket
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerPlayer
+import net.minecraft.tags.TagNetworkSerialization
 import org.apache.logging.log4j.LogManager
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -30,9 +33,16 @@ internal object IdeaWorkNetwork {
     @Volatile
     private var syncIdsProvider: () -> List<ResourceLocation> = { emptyList() }
 
+    @Volatile
+    private var dynamicBiomesProvider: () -> List<BiomeRecord> = { emptyList() }
+
     @JvmOverloads
-    fun initialize(loadedDimensionIds: () -> List<ResourceLocation> = { emptyList() }) {
+    fun initialize(
+        loadedDimensionIds: () -> List<ResourceLocation> = { emptyList() },
+        dynamicBiomes: () -> List<BiomeRecord> = { emptyList() },
+    ) {
         syncIdsProvider = loadedDimensionIds
+        dynamicBiomesProvider = dynamicBiomes
         if (registered) {
             return
         }
@@ -64,6 +74,12 @@ internal object IdeaWorkNetwork {
                 { message, buffer -> message.write(buffer) },
                 { buffer -> VfxEventPacket.read(buffer) },
                 { message, contextSupplier -> receiveVfxEvent(message, contextSupplier.get()) },
+            )
+            channel.register(
+                BiomeSyncPacket::class.java,
+                { message, buffer -> message.write(buffer) },
+                { buffer -> BiomeSyncPacket.read(buffer) },
+                { message, contextSupplier -> receiveBiomeSync(message, contextSupplier.get()) },
             )
 
             PlayerEvent.PLAYER_JOIN.register { player ->
@@ -103,6 +119,27 @@ internal object IdeaWorkNetwork {
             return
         }
         channel.sendToPlayer(player, packet)
+    }
+
+    fun broadcastBiomesAdded(server: MinecraftServer, records: List<BiomeRecord>) {
+        if (!registered || records.isEmpty()) {
+            return
+        }
+        val packet = BiomeSyncPacket(records.map { BiomeSyncEntry(it.id, it.rawId, it.spec) })
+        val needsTagUpdate = records.any { it.spec.biomeTags.isNotEmpty() }
+        val tagPacket = if (needsTagUpdate) {
+            ClientboundUpdateTagsPacket(TagNetworkSerialization.serializeTagsToNetwork(server.registries()))
+        } else {
+            null
+        }
+        for (player in server.playerList.players) {
+            if (hasNegotiatedCapability(player.uuid, Capability.BIOME_SYNC)) {
+                channel.sendToPlayer(player, packet)
+                if (tagPacket != null) {
+                    player.connection.send(tagPacket)
+                }
+            }
+        }
     }
 
     fun sessionCount(): Int = sessions.size
@@ -186,6 +223,15 @@ internal object IdeaWorkNetwork {
                         )
                     }
                 }
+                if (result.hasCapability(Capability.BIOME_SYNC)) {
+                    val biomes = dynamicBiomesProvider()
+                    if (biomes.isNotEmpty()) {
+                        channel.sendToPlayer(
+                            player,
+                            BiomeSyncPacket(biomes.map { BiomeSyncEntry(it.id, it.rawId, it.spec) }),
+                        )
+                    }
+                }
             } else {
                 logger.warn(
                     "IdeaWork protocol handshake with {} failed: client protocol {} is incompatible with " +
@@ -223,6 +269,21 @@ internal object IdeaWorkNetwork {
             EnvExecutor.runInEnv(Env.CLIENT) {
                 Runnable {
                     ClientVfxManager.handlePacket(message)
+                }
+            }
+        }
+    }
+
+    private fun receiveBiomeSync(message: BiomeSyncPacket, context: NetworkManager.PacketContext) {
+        if (context.environment != Env.CLIENT) {
+            logger.warn("Ignoring a biome sync packet received in the wrong environment")
+            return
+        }
+
+        context.queue {
+            EnvExecutor.runInEnv(Env.CLIENT) {
+                Runnable {
+                    ClientBiomeSyncHandler.applySync(message.entries)
                 }
             }
         }

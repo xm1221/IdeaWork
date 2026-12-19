@@ -1,9 +1,12 @@
 package cn.xm1221.ideawork
 
+import cn.xm1221.ideawork.api.biome.BiomeService
 import cn.xm1221.ideawork.api.dimension.DimensionService
 import cn.xm1221.ideawork.api.vfx.GenesisTimelineService
 import cn.xm1221.ideawork.api.vfx.VfxService
 import cn.xm1221.ideawork.api.worldgen.WorldGenService
+import cn.xm1221.ideawork.biome.runtime.BiomeManifestRepository
+import cn.xm1221.ideawork.biome.runtime.DefaultBiomeService
 import cn.xm1221.ideawork.command.DimensionControlAuthorizer
 import cn.xm1221.ideawork.command.IdeaWorkCommands
 import cn.xm1221.ideawork.config.IdeaWorkConfig
@@ -44,6 +47,7 @@ object IdeaWork {
     private var currentConfig: IdeaWorkConfig = IdeaWorkConfig()
 
     private lateinit var vfxServiceImpl: DefaultVfxService
+    private lateinit var biomeServiceImpl: DefaultBiomeService
     private lateinit var dimensionServiceImpl: DefaultDimensionService
     private lateinit var worldGenServiceImpl: DefaultWorldGenService
     private lateinit var timelineServiceImpl: DefaultGenesisTimelineService
@@ -78,6 +82,9 @@ object IdeaWork {
             vfxServiceImpl = DefaultVfxService(
                 dimensionServiceProvider = { dimensionServiceImpl },
             )
+            biomeServiceImpl = DefaultBiomeService(
+                configProvider = { currentConfig },
+            )
             dimensionServiceImpl = DefaultDimensionService(
                 onDimensionUnloaded = { id -> vfxServiceImpl.cancelAllInDimension(id) },
             )
@@ -89,7 +96,10 @@ object IdeaWork {
                 worldGenServiceProvider = { worldGenServiceImpl },
             )
 
-            IdeaWorkNetwork.initialize { IdeaWorkDimensionRuntime.loadedDimensionIdsForSync() }
+            IdeaWorkNetwork.initialize(
+                loadedDimensionIds = { IdeaWorkDimensionRuntime.loadedDimensionIdsForSync() },
+                dynamicBiomes = { biomeServiceImpl.listDynamicBiomes().toList() },
+            )
             EnvExecutor.runInEnv(Env.CLIENT) {
                 Runnable { ClientVfxManager.initializeClient() }
             }
@@ -139,12 +149,22 @@ object IdeaWork {
 
     private fun onServerStarted(server: MinecraftServer) {
         val dataDirectory = server.getWorldPath(LevelResource.ROOT).resolve(MOD_ID)
+        val biomeRepository = try {
+            BiomeManifestRepository.inDirectory(dataDirectory)
+        } catch (e: RuntimeException) {
+            logger.error("Failed to load IdeaWork biome manifest under {}", dataDirectory, e)
+            throw e
+        }
         val repository = try {
             DimensionManifestRepository.inDirectory(dataDirectory)
         } catch (e: RuntimeException) {
             logger.error("Failed to load IdeaWork dimension manifest under {}", dataDirectory, e)
             throw e
         }
+
+        // Dynamic biomes must be restored before dimensions / CustomStemResolvers run.
+        biomeServiceImpl.attach(server, biomeRepository)
+        biomeServiceImpl.restoreAll(server)
 
         dimensionServiceImpl.attach(server, repository)
         worldGenServiceImpl.attach(dataDirectory)
@@ -165,6 +185,7 @@ object IdeaWork {
         IdeaWorkDimensionRuntime.stop(server)
         IdeaWorkNetwork.clearSessions()
         dimensionServiceImpl.detach(server)
+        biomeServiceImpl.detach(server)
     }
 
     private fun onServerTick(server: MinecraftServer) {
@@ -210,5 +231,11 @@ object IdeaWork {
     fun timelineService(): GenesisTimelineService {
         check(initialized) { "IdeaWork has not been initialized yet" }
         return timelineServiceImpl
+    }
+
+    @JvmStatic
+    fun biomeService(): BiomeService {
+        check(initialized) { "IdeaWork has not been initialized yet" }
+        return biomeServiceImpl
     }
 }
